@@ -10,7 +10,7 @@ def token():
 def test_health():
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json()["version"] == "2.0.0"
+    assert r.json()["version"] == "3.0.0"
 
 def test_login_and_me():
     t = token()
