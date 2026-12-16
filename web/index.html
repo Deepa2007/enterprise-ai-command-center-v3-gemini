@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Enterprise AI Command Center v3</title>
+<style>
+:root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#172033;background:#f4f6fb}*{box-sizing:border-box}
+body{margin:0}.top{background:#101a33;color:white;padding:18px 26px;display:flex;justify-content:space-between;align-items:center}
+main{max-width:1100px;margin:28px auto;padding:0 18px}.panel{background:white;border:1px solid #e4e8f0;border-radius:14px;padding:20px;margin-bottom:18px;box-shadow:0 4px 16px #1524480a}
+h1{font-size:20px;margin:0}.muted{color:#68738a;font-size:13px}.row{display:flex;gap:10px;flex-wrap:wrap}input,textarea,button{font:inherit;border-radius:8px;padding:11px;border:1px solid #d6dce8}
+input{width:100%}textarea{width:100%;min-height:105px}button{background:#315bd6;color:white;border:0;cursor:pointer}button.secondary{background:#e9edfa;color:#20335f}
+#chatlog{min-height:190px;max-height:430px;overflow:auto;background:#f8f9fc;border-radius:10px;padding:14px;white-space:pre-wrap}
+.msg{padding:10px 12px;margin:8px 0;border-radius:10px;background:white;border:1px solid #e7eaf1}.user{border-left:4px solid #315bd6}.assistant{border-left:4px solid #20a078}
+.hidden{display:none}.status{padding:7px 10px;border-radius:20px;background:#edf2ff;color:#315bd6;font-size:12px}
+</style></head><body>
+<header class="top"><h1>Enterprise AI Command Center <span class="muted" style="color:#b9c6e8">v3</span></h1><span id="status" class="status">Not connected</span></header>
+<main>
+<section class="panel" id="loginPanel"><h2>Sign in</h2><p class="muted">Use the administrator credentials configured in your .env file.</p>
+<div class="row"><div style="flex:1"><input id="username" value="admin" placeholder="Username"></div><div style="flex:1"><input id="password" type="password" placeholder="Password"></div><button onclick="login()">Login</button></div><p id="loginError" class="muted"></p></section>
+<section id="appPanel" class="hidden">
+<div class="panel"><h2>AI Assistant</h2><p class="muted">The supervisor routes requests to Business or Engineering. Conversation history is stored in the database.</p>
+<div id="chatlog"></div><textarea id="prompt" placeholder="Ask about company knowledge, reports, business operations, software design, bugs, tests..."></textarea>
+<div class="row"><button onclick="sendMessage()">Send request</button><button class="secondary" onclick="newConversation()">New conversation</button></div></div>
+<div class="panel"><h2>Knowledge Center</h2><p class="muted">Upload TXT, MD, CSV, JSON, PY, SQL, LOG, PDF or DOCX files. Documents are chunked and indexed for retrieval.</p>
+<div class="row"><input id="knowledgeFile" type="file" style="flex:1"><button onclick="uploadKnowledge()">Upload document</button></div><p id="uploadStatus" class="muted"></p><div id="docs"></div></div>
+<div class="panel"><h2>Approvals</h2><p class="muted">Admin-only. Configured email, Slack and GitHub actions execute only after administrator approval.</p><button class="secondary" onclick="loadApprovals()">Refresh approvals</button><div id="approvals"></div></div>
+<div class="panel"><h2>Approval-gated actions</h2><p class="muted">Email and Slack requests are queued for administrator approval. They are not sent until approved.</p><div class="row"><input id="actionTo" placeholder="Recipient email" style="flex:1"><input id="actionSubject" placeholder="Email subject" style="flex:1"></div><textarea id="actionBody" placeholder="Email body"></textarea><button onclick="requestEmail()">Request email approval</button><div class="row"><input id="slackText" placeholder="Slack message" style="flex:1"><button onclick="requestSlack()">Request Slack approval</button></div><p id="actionStatus" class="muted"></p></div>
+<div class="panel"><h2>Business SQL (admin only)</h2><p class="muted">Read-only SELECT queries against a separately configured business database.</p><textarea id="sqlText" placeholder="SELECT id, total FROM reports LIMIT 20"></textarea><button onclick="runBusinessSQL()">Run read-only query</button><pre id="sqlResult" style="white-space:pre-wrap;overflow:auto"></pre></div>
+<div class="panel"><h2>Engineering test runner</h2><p class="muted">Upload a ZIP workspace to run pytest in a restricted Docker container (requires worker setup).</p><input id="testZip" type="file" accept=".zip"><button onclick="runSandboxTests()">Run pytest in Docker</button><pre id="testResult" style="white-space:pre-wrap;overflow:auto"></pre></div>
+<div class="row"><button class="secondary" onclick="logout()">Logout</button><a href="/docs" target="_blank">API documentation</a></div>
+</section></main>
+<script>
+let token=null, conversationId=null;
+function headers(){return {'Authorization':'Bearer '+token}}
+async function login(){let body=new URLSearchParams();body.set('username',document.getElementById('username').value);body.set('password',document.getElementById('password').value);
+let r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});
+if(!r.ok){document.getElementById('loginError').textContent='Login failed. Check username and password.';return}
+let d=await r.json();token=d.access_token;document.getElementById('loginPanel').classList.add('hidden');document.getElementById('appPanel').classList.remove('hidden');document.getElementById('status').textContent='Authenticated';loadDocs();loadApprovals();}
+function logout(){token=null;conversationId=null;document.getElementById('appPanel').classList.add('hidden');document.getElementById('loginPanel').classList.remove('hidden');document.getElementById('status').textContent='Not connected'}
+function addMsg(role,text){let el=document.createElement('div');el.className='msg '+role;el.textContent=(role==='user'?'You: ':'Assistant: ')+text;document.getElementById('chatlog').appendChild(el);document.getElementById('chatlog').scrollTop=999999}
+async function sendMessage(){let box=document.getElementById('prompt'),message=box.value.trim();if(!message)return;box.value='';addMsg('user',message);
+let r=await fetch('/api/chat',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({message,conversation_id:conversationId})});
+let d=await r.json();if(!r.ok){addMsg('assistant','Error: '+(d.detail||'Request failed'));return}
+conversationId=d.conversation_id;addMsg('assistant','['+d.agent+'] '+d.answer+(d.approval_id?'\\nApproval ID: '+d.approval_id:''));}
+function newConversation(){conversationId=null;document.getElementById('chatlog').innerHTML=''}
+async function uploadKnowledge(){let f=document.getElementById('knowledgeFile').files[0];if(!f)return;let form=new FormData();form.append('file',f);
+let r=await fetch('/api/knowledge/upload',{method:'POST',headers:headers(),body:form});let d=await r.json();document.getElementById('uploadStatus').textContent=r.ok?`Indexed ${d.filename}: ${d.chunks_added} chunks (${d.embedding_mode})`:(d.detail||'Upload failed');loadDocs();}
+async function loadDocs(){let r=await fetch('/api/knowledge',{headers:headers()});if(!r.ok)return;let d=await r.json();document.getElementById('docs').textContent=d.map(x=>`${x.filename} — ${x.chunks} chunks`).join('\\n')||'No documents uploaded.'}
+async function loadApprovals(){let r=await fetch('/api/approvals',{headers:headers()});if(!r.ok){document.getElementById('approvals').textContent='Admin access required.';return}
+let d=await r.json(),el=document.getElementById('approvals');el.innerHTML='';
+d.forEach(a=>{let div=document.createElement('div');div.className='msg';let title=document.createElement('p');title.textContent=`#${a.id} ${a.action_type} — ${a.status}\\n${a.requested_action}`;div.appendChild(title);
+if(a.status==='pending'){['approved','rejected'].forEach(dec=>{let b=document.createElement('button');b.className='secondary';b.style.marginRight='8px';b.textContent=dec;b.onclick=()=>decide(a.id,dec);div.appendChild(b)})}el.appendChild(div)})}
+async function requestEmail(){let payload={action_type:'email.send',payload:{to:document.getElementById('actionTo').value,subject:document.getElementById('actionSubject').value,body:document.getElementById('actionBody').value}};let r=await fetch('/api/actions/request',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify(payload)});let d=await r.json();document.getElementById('actionStatus').textContent=r.ok?`Approval #${d.approval_id} queued. Nothing has been sent.`:(d.detail||'Request failed');loadApprovals()}
+async function requestSlack(){let payload={action_type:'slack.post',payload:{text:document.getElementById('slackText').value}};let r=await fetch('/api/actions/request',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify(payload)});let d=await r.json();document.getElementById('actionStatus').textContent=r.ok?`Approval #${d.approval_id} queued. Nothing has been sent.`:(d.detail||'Request failed');loadApprovals()}
+async function runBusinessSQL(){let sql=document.getElementById('sqlText').value;let r=await fetch('/api/business/query',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({sql,params:{}})});let d=await r.json();document.getElementById('sqlResult').textContent=JSON.stringify(d,null,2)}
+async function runSandboxTests(){let f=document.getElementById('testZip').files[0];if(!f)return;let form=new FormData();form.append('file',f);let r=await fetch('/api/engineering/run-tests',{method:'POST',headers:headers(),body:form});let d=await r.json();document.getElementById('testResult').textContent=JSON.stringify(d,null,2)}
+async function decide(id,decision){let r=await fetch(`/api/approvals/${id}/decision`,{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({decision,comment:'Reviewed in dashboard'})});let d=await r.json();alert(r.ok?`Decision recorded: ${d.status}. No external action was run.`:(d.detail||'Failed'));loadApprovals()}
+</script></body></html>

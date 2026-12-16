@@ -1,0 +1,12 @@
+services:
+  enterprise-ai:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////srv/app/data/enterprise_ai_v2.db
+    volumes:
+      - ./data:/srv/app/data
+    restart: unless-stopped
